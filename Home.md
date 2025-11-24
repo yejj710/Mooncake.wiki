@@ -1,6 +1,6 @@
 Welcome to the Mooncake wiki!
 
-
+```python
 import json
 import time
 import os
@@ -81,3 +81,4 @@ key = '/data1/Qwen2.5-7B-Instruct/@1@0@b7e1da1c26f4b94542be0ad229ca58e20aecb6fcf
 # b = ""
 replica = mooncake_client.get_replica(key)
 print(type(replica), replica)
+```
