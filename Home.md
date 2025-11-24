@@ -1,11 +1,11 @@
 ```json
 {
-    "local_hostname": "10.175.119.75",
+    "local_hostname": "10.175.",
     "metadata_server": "P2PHANDSHAKE",
     "protocol": "tcp",
     "device_name": "",
     "global_segment_size": 16777219,
-    "master_server_address": "10.175.119.75:50098"
+    "master_server_address": "10.175."
 }
 ```
 ```python
