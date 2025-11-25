@@ -1,5 +1,7 @@
-```json
-
+```python
+    def get_best_prefill(self, response):
+        tokens = response["tokens"]
+        block_hashes = get_mooncake_key(tokens, block_size=128)
 ```
 ```python
 import array
