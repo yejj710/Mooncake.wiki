@@ -67,6 +67,19 @@ std::map<std::string, std::vector<Replica::Descriptor>> PyClient::batchgetreplic
             py::arg("keys"));
 ```
 ```python
+time.sleep(3)
+# 
+a = "it is a test token id lists"
+key = '/data1/Qwen2.5-7B-Instruct/@1@0@b7e1da1c26f4b94542be0ad229ca58e20aecb6fcf0529af538318487548460df'
+key_list = [key, "/data1/Qwen2.5-7B-Instruct/@1@0@e19dbfc0afa29fc078aaf903ec4199a0f744a7a8d7126d2417d0e257d4d51ab9"]
+# ret = mooncake_client.put(key, a.encode('utf-8'))
+# if ret != 0:
+#     print(f"Failed to put key {key}.")
+replica = mooncake_client.batch_get_replica(key_list)
 
+print(type(replica), replica)
+for value in replica.values():
+    print(type(value[0].transport_endpoint), value[0].transport_endpoint)
+    print(type(value[0].size), value[0].size)
 
 ```
