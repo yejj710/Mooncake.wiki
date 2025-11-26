@@ -29,3 +29,6 @@ https://github.com/vllm-project/vllm-ascend/blob/main/examples/disaggregated_pre
 
 跑数据集2的性能测试结果：
 <img width="1576" height="348" alt="image" src="https://github.com/user-attachments/assets/09f0db5e-e218-4d6b-a7be-ab6e2f0f61f6" />
+
+## 结论
+相比于简单的负载均衡调度，如果一个推理引擎接入了mooncake池化，感知mooncake cache进行调度能够带来明显受益
