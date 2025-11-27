@@ -32,3 +32,10 @@ https://github.com/vllm-project/vllm-ascend/blob/main/examples/disaggregated_pre
 
 ## 结论
 相比于简单的负载均衡调度，如果一个推理引擎接入了mooncake池化，感知mooncake cache进行调度能够带来明显受益
+
+## roadmap
+Mooncake Conductor
+* support Mooncake kv event publish & management
+* support max cache hit compute
+* cache aware route
+* conductor reverse proxy and P/D disaggregated control
