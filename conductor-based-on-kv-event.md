@@ -4,5 +4,5 @@
 
 ## 整体框架流程
 
-<img width="829" height="811" alt="image" src="https://github.com/user-attachments/assets/6e2884c3-58a2-450b-bd8d-6430b5a414b4" />
+<img width="1093" height="779" alt="image" src="https://github.com/user-attachments/assets/753db086-80f5-4b6d-a718-f37e410ead40" />
 
