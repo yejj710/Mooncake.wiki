@@ -1,607 +1,864 @@
-handler.go
+et.go
 ```
-//go:build zmq
+package zmq
 
-package kvevent
+import "time"
 
-import (
-	"context"
-	"encoding/binary"
-	"fmt"
-	"time"
 
-	"log/slog"
+type EventType string
 
-	"conductor/zmq"
-	"conductor/common"
+// Note on Token Representation:
+// - vLLM sends token IDs as []int32 arrays
+// - Gateway expects tokens as []byte for hashing
+// - Conversion: Each int32 is encoded as 4 bytes in big-endian format
+// - Example: []int32{1, 2} becomes []byte{0, 0, 0, 1, 0, 0, 0, 2}
+
+const (
+	// EventTypeBlockStored indicates that blocks have been stored in the KV cache
+	EventTypeBlockStored EventType = "BlockStored"
+
+	// EventTypeBlockRemoved indicates that blocks have been removed from the KV cache
+	EventTypeBlockRemoved EventType = "BlockRemoved"
+
+	// EventTypeAllCleared indicates that all blocks have been cleared from the cache
+	EventTypeAllCleared EventType = "AllBlocksCleared"
 )
 
-// staticEventHandler adapts the generic EventHandler interface for StaticManager.
-// It is instantiated in static_manager.go but implemented here to keep files clean.
-type staticEventHandler struct {
-	manager   *StaticManager
-	svcName   string
-	modelName string
-	loraID    int64
+type KVEvent interface {
+	GetType() EventType
+	GetTimestamp() time.Time
 }
 
-func (h *staticEventHandler) HandleEvent(event zmq.KVEvent) error {
-	// 1. Lifecycle check
-	h.manager.mu.RLock()
-	if h.manager.stopped {
-		h.manager.mu.RUnlock()
-		return fmt.Errorf("manager stopped")
+type BlockStoredEvent struct {
+	Type            EventType `msgpack:"type"`
+	Timestamp       time.Time `msgpack:"timestamp"`
+	BlockHashes     []int64   `msgpack:"block_hashes"`
+	TokenIDs        []int32   `msgpack:"token_ids"`                   // One array per block
+	ParentBlockHash *int64    `msgpack:"parent_block_hash,omitempty"` // Parent hash for chaining
+	ModelName       string    `msgpack:"model_name"`
+	PodName         string    `msgpack:"-"` // Set by subscriber
+	BlockSize       *int64
+}
+
+// GetType returns the event type
+func (e *BlockStoredEvent) GetType() EventType {
+	return e.Type
+}
+
+func (e *BlockStoredEvent) GetTimestamp() time.Time {
+	return e.Timestamp
+}
+
+// BlockRemovedEvent represents blocks being removed from KV cache
+type BlockRemovedEvent struct {
+	Type        EventType `msgpack:"type"`
+	Timestamp   time.Time `msgpack:"timestamp"`
+	BlockHashes []int64   `msgpack:"block_hashes"`
+	ModelName   string    `msgpack:"model_name"`
+	PodName     string    `msgpack:"-"` // Set by subscriber
+}
+
+func (e *BlockRemovedEvent) GetType() EventType {
+	return e.Type
+}
+
+func (e *BlockRemovedEvent) GetTimestamp() time.Time {
+	return e.Timestamp
+}
+
+type AllBlocksClearedEvent struct {
+	Type      EventType `msgpack:"type"`
+	Timestamp time.Time `msgpack:"timestamp"`
+	ModelName string    `msgpack:"model_name"`
+	PodName   string    `msgpack:"-"` // Set by subscriber
+}
+
+func (e *AllBlocksClearedEvent) GetType() EventType {
+	return e.Type
+}
+
+func (e *AllBlocksClearedEvent) GetTimestamp() time.Time {
+	return e.Timestamp
+}
+
+type EventBatch struct {
+	Events []KVEvent `msgpack:"events"`
+}
+
+```
+
+md.go
+```
+package zmq
+
+import (
+	"fmt"
+	"time"
+	"log/slog"
+
+	msgpack "github.com/shamaton/msgpack/v2"
+)
+
+// DecodeEventBatch decodes a MessagePack encoded event batch
+func DecodeEventBatch(data []byte) (*EventBatch, error) {
+	// 当前传入的data是[timestamp, events, status]
+
+	var arr []interface{}
+
+	if len(data) > 0 {
+		slog.Info("First byte of payload", "hex", fmt.Sprintf("%02x", data[0]))
 	}
-	h.manager.mu.RUnlock()
 
-	// 2. Create context for processing
-	ctx, cancel := context.WithTimeout(h.manager.ctx, 10*time.Second)
-	defer cancel()
+	if err := msgpack.Unmarshal(data, &arr); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal event batch: %w", err)
+	}
+
+	if len(arr) != 3 {
+        return nil, fmt.Errorf("expected 3-element array, got %d", len(arr))
+    }
+
+	for i, elem := range arr {
+		slog.Info("Array element", "index", i, "type", fmt.Sprintf("%T", elem), "value", elem)
+	}
+
+    eventsRaw := map[string]interface{}{
+        "timestamp": arr[0],
+        "event":     arr[1],
+        "status":    arr[2],
+    }
+
+	eventRaw, ok := eventsRaw["event"].([]interface{})
+	if !ok || len(eventsRaw) == 0 {
+		return nil, fmt.Errorf("invalid event structure: expected non-empty []interface{}")
+	}
+
+	batch := &EventBatch{
+		Events: make([]KVEvent, 0, len(eventRaw)),
+	}
+
+	for i, subeventRaw := range eventRaw {
+		event, ok := subeventRaw.([]interface{})
+		if !ok {
+			return nil, fmt.Errorf("subeventRaw is not a slice: %T", subeventRaw)
+		}
+		res, err := parseEvent(event, eventsRaw["timestamp"])
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse event at index %d: %w", i, err)
+		}
+		
+		batch.Events = append(batch.Events, res)
+	}
+
+	return batch, nil
+}
 
 
-	slog.Info("Successfully")
+// parseEvent parses a single event from raw data
+func parseEvent(raw interface{}, timestamp interface{}) (KVEvent, error) {
+	// Handle both map[string]interface{} and map[interface{}]interface{}
+	
+	subevent, ok := raw.([]interface{})
+	if !ok {
+		fmt.Errorf("subevent is not a slice: %T", subevent)
+	}
 
-	// 4. Dispatch event
-	// The decodes messages into specific event types (BlockStored/Removed).
-	switch e := event.(type) {
-	case *zmq.BlockStoredEvent:
-		slog.Info("[%s] BlockStored: %d blocks", h.svcName, len(e.BlockHashes))
-		return h.handleBlockStored(ctx, e)
-	case *zmq.BlockRemovedEvent:
-		slog.Info("[%s] BlockRemoved: %d blocks", h.svcName, len(e.BlockHashes))
-		return h.handleBlockRemoved(ctx, e)
+	eventType, ok := subevent[0].(string)
+	if !ok {
+		fmt.Errorf("missing event type")
+	}
+	
+	// slog.Info("Raw eventType bytes:", "bytes", eventType)
+	// slog.Info("Raw eventType bytes:", "bytes", eventType)
+	// fmt.Printf("Raw eventType bytes: %s\n", eventType)
 
+	switch EventType(eventType) {
+	case EventTypeBlockStored:
+		return parseBlockStoredEvent(subevent, timestamp)
+	case EventTypeBlockRemoved:
+		return parseBlockRemovedEvent(subevent, timestamp)
+	case EventTypeAllCleared:
+		return parseAllBlocksClearedEvent(subevent, timestamp)
 	default:
-		slog.Warn("Unknown event type: %T", event)
-		return nil
+		return nil, fmt.Errorf("unknown event type: %s", eventType)
 	}
 }
 
-func (h *staticEventHandler) handleBlockStored(ctx context.Context, event *zmq.BlockStoredEvent) error {
-
-	// Convert to conductor event
-	syncEvent := common.StoredEvent{
-		BlockHashes:     event.BlockHashes,
-		ModelName:       h.modelName,
-		LoraID:          h.loraID,
-		EngineIp:       h.svcName,
-		ParentBlockHash: event.ParentBlockHash,
-		TokenIds:        event.TokenIDs,
-	}
-	indexer := h.manager.getIndexer()
-	er := indexer.ProcessStoreEvent(syncEvent)
-	if er != nil {
-		slog.Error("process store event failed.")
+// // parseBlockStoredEvent parses a BlockStoredEvent from raw data
+func parseBlockStoredEvent(data []interface{}, timestamp interface{}) (*BlockStoredEvent, error) {
+	event := &BlockStoredEvent{
+		Type: EventTypeBlockStored,
 	}
 
-	slog.Debug("Sync event generated (not sent)",
-		"model", syncEvent.ModelName,
-		"lora_id", syncEvent.LoraID,
-	)
+	slog.Info("succcesss parseBlockStoredEvent")
+	for i, elem := range data {
+		slog.Info("Array element", "index", i, "type", fmt.Sprintf("%T", elem), "value", elem)
+	}
 
-	return nil
+	slog.Info("Raw eventType bytes:", "timestamp", timestamp)
+	// Parse timestamp
+	if ts, err := parseTimestamp(timestamp); err == nil {
+		slog.Info("timestamp:", "timestamp", ts)
+		event.Timestamp = ts
+	} else {
+		return nil, fmt.Errorf("failed to parse timestamp: %w", err)
+	}
+
+	// Parse model name
+	// if modelName, ok := data["model_name"].(string); ok {
+	// 	event.ModelName = modelName
+	// } else {
+	// 	return nil, fmt.Errorf("missing or invalid model_name")
+	// }
+
+	// // Parse block hashes
+	if hashes, err := parseInt64Array(data[1]); err == nil {
+		slog.Info("BlockHashes:", "BlockHashes", hashes)
+		event.BlockHashes = hashes
+	} else {
+		return nil, fmt.Errorf("failed to parse block_hashes: %w", err)
+	}
+
+	// // Parse token IDs (array of arrays)
+	if tokenIDsRaw, ok := data[3].([]interface{}); ok {
+		tokens, err := parseInt32Array(tokenIDsRaw)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse token_ids at index %w", err)
+		}
+		event.TokenIDs = tokens
+		slog.Info("TokenIDs:", "TokenIDs", event.TokenIDs)
+	} else {
+		return nil, fmt.Errorf("missing or invalid token_ids")
+	}
+
+
+	var parentHashInt64 int64
+	if data[2] == nil{
+		parentHashInt64 = -1
+	} else {
+		hash, err := parseInt64(data[2])
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse parent_block_hash: %w", err)
+		}
+		parentHashInt64 = hash
+	}
+	event.ParentBlockHash = &parentHashInt64
+
+
+	if blocksize, err := parseInt64(data[4]); err == nil {
+		event.BlockSize = &blocksize
+	} else {
+		return nil, fmt.Errorf("failed to parse field at index 4 as integer: %w", err)
+	}
+	
+
+
+	return event, nil
 }
 
-func (h *staticEventHandler) handleBlockRemoved(ctx context.Context, event *zmq.BlockRemovedEvent) error {
 
-	// Convert to sync event
-	syncEvent := common.RemovedEvent{
-		BlockHashes: event.BlockHashes,
-		ModelName:   h.modelName,
-		LoraID:      h.loraID,
-		SourcePod:   h.svcName,
+// // parseBlockRemovedEvent parses a BlockRemovedEvent from raw data
+func parseBlockRemovedEvent(data []interface{}, timestamp interface{}) (*BlockRemovedEvent, error) {
+	event := &BlockRemovedEvent{
+		Type: EventTypeBlockRemoved,
 	}
 
-	slog.Debug("Sync event generated (not sent)",
-		"model", syncEvent.ModelName,
-		"lora_id", syncEvent.LoraID,
-	)
-
-	return nil
-}
-
-func convertTokenIDs(tokenIDs [][]int32) [][]byte {
-	result := make([][]byte, len(tokenIDs))
-	for i, ids := range tokenIDs {
-		result[i] = tokenIDsToBytes(ids)
+	if ts, err := parseTimestamp(timestamp); err == nil {
+		slog.Info("timestamp:", "timestamp", ts)
+		event.Timestamp = ts
+	} else {
+		return nil, fmt.Errorf("failed to parse timestamp: %w", err)
 	}
-	return result
+
+	if hashes, err := parseInt64Array(data[1]); err == nil {
+		slog.Info("BlockHashes:", "BlockHashes", hashes)
+		event.BlockHashes = hashes
+	} else {
+		return nil, fmt.Errorf("failed to parse block_hashes: %w", err)
+	}
+
+
+	return event, nil
 }
 
-func tokenIDsToBytes(tokenIDs []int32) []byte {
-	bytes := make([]byte, len(tokenIDs)*4)
-	for i, id := range tokenIDs {
-		binary.BigEndian.PutUint32(bytes[i*4:], uint32(id))
+
+// // parseAllBlocksClearedEvent parses an AllBlocksClearedEvent from raw data
+func parseAllBlocksClearedEvent(data []interface{}, timestamp interface{}) (*AllBlocksClearedEvent, error) {
+	event := &AllBlocksClearedEvent{
+		Type: EventTypeAllCleared,
 	}
-	return bytes
+
+	if ts, err := parseTimestamp(timestamp); err == nil {
+		slog.Info("timestamp:", "timestamp", ts)
+		event.Timestamp = ts
+	} else {
+		return nil, fmt.Errorf("failed to parse timestamp: %w", err)
+	}
+
+	return event, nil
 }
+
+
+// // Helper functions for parsing common types
+func parseTimestamp(v interface{}) (time.Time, error) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, nil
+	case int64:
+		// Unix timestamp in seconds
+		return time.Unix(t, 0).UTC(), nil
+	case int:
+		// Unix timestamp in seconds
+		return time.Unix(int64(t), 0).UTC(), nil
+	case int32:
+		// Unix timestamp in seconds
+		return time.Unix(int64(t), 0).UTC(), nil
+	case uint32:
+		// Unix timestamp in seconds
+		return time.Unix(int64(t), 0).UTC(), nil
+	case uint64:
+		// Unix timestamp in seconds
+		return time.Unix(int64(t), 0).UTC(), nil
+	case float64:
+		// Unix timestamp with fractional seconds
+		sec := int64(t)
+		nsec := int64((t - float64(sec)) * 1e9)
+		return time.Unix(sec, nsec).UTC().Truncate(time.Microsecond), nil
+	case float32:
+		// Unix timestamp with fractional seconds
+		f64 := float64(t)
+		sec := int64(f64)
+		nsec := int64((f64 - float64(sec)) * 1e9)
+		return time.Unix(sec, nsec).UTC().Truncate(time.Microsecond), nil
+	case string:
+		// Try to parse RFC3339 format
+		return time.Parse(time.RFC3339, t)
+	default:
+		return time.Time{}, fmt.Errorf("unsupported timestamp type: %T", v)
+	}
+}
+
+
+func parseInt64(v interface{}) (int64, error) {
+	switch n := v.(type) {
+	case int64:
+		return n, nil
+	case int:
+		return int64(n), nil
+	case int32:
+		return int64(n), nil
+	case int16:
+		return int64(n), nil
+	case int8:
+		return int64(n), nil
+	case uint:
+		return int64(n), nil
+	case uint64:
+		return int64(n), nil
+	case uint32:
+		return int64(n), nil
+	case uint16:
+		return int64(n), nil
+	case uint8:
+		return int64(n), nil
+	case float64:
+		return int64(n), nil
+	case float32:
+		return int64(n), nil
+	default:
+		return 0, fmt.Errorf("unsupported int64 type: %T", v)
+	}
+}
+
+
+func parseInt64Array(v interface{}) ([]int64, error) {
+	arr, ok := v.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expected array, got %T", v)
+	}
+
+	result := make([]int64, 0, len(arr))
+	for i, item := range arr {
+		val, err := parseInt64(item)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse element at index %d: %w", i, err)
+		}
+		result = append(result, val)
+	}
+	return result, nil
+}
+
+
+func parseInt32Array(v interface{}) ([]int32, error) {
+	arr, ok := v.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("expected array, got %T", v)
+	}
+
+	result := make([]int32, 0, len(arr))
+	for i, item := range arr {
+		switch n := item.(type) {
+		case int32:
+			result = append(result, n)
+		case int:
+			result = append(result, int32(n))
+		case int64:
+			result = append(result, int32(n))
+		case int16:
+			result = append(result, int32(n))
+		case int8:
+			result = append(result, int32(n))
+		case uint:
+			result = append(result, int32(n))
+		case uint64:
+			result = append(result, int32(n))
+		case uint32:
+			result = append(result, int32(n))
+		case uint16:
+			result = append(result, int32(n))
+		case uint8:
+			result = append(result, int32(n))
+		case float64:
+			result = append(result, int32(n))
+		case float32:
+			result = append(result, int32(n))
+		default:
+			return nil, fmt.Errorf("unsupported int32 type at index %d: %T", i, item)
+		}
+	}
+	return result, nil
+}
+
 ```
-manager.go
+
+ty.go
+```
+package zmq
+
+import (
+	"fmt"
+	"net"
+	"time"
+)
+
+// EventHandler processes received KV events
+type EventHandler interface {
+	HandleEvent(event KVEvent) error
+}
+
+// ZMQClientConfig contains configuration for the ZMQ client
+type ZMQClientConfig struct {
+	PodKey         string
+	PodIP          string
+	ModelName      string
+	PubPort        int
+	RouterPort     int
+	PollTimeout    time.Duration
+	ReplayTimeout  time.Duration
+	ReconnectDelay time.Duration
+}
+
+// Constants for ZMQ client configuration
+const (
+	// Default ZMQ ports
+	DefaultPubPort    = 5557
+	DefaultRouterPort = 5558
+
+	// Timeouts and intervals
+	DefaultPollTimeout       = 100 * time.Millisecond
+	DefaultReplayTimeout     = 5 * time.Second
+	DefaultReconnectInterval = 1 * time.Second
+	MaxReconnectInterval     = 30 * time.Second
+	ReconnectBackoffFactor   = 2.0
+
+	// Buffer sizes
+	EventChannelBufferSize = 1000
+)
+
+// DefaultZMQClientConfig returns a default configuration
+func DefaultZMQClientConfig(podKey, podIP, modelName string) *ZMQClientConfig {
+	return &ZMQClientConfig{
+		PodKey:         podKey,
+		PodIP:          podIP,
+		ModelName:      modelName,
+		PubPort:        DefaultPubPort,
+		RouterPort:     DefaultRouterPort,
+		PollTimeout:    DefaultPollTimeout,
+		ReplayTimeout:  DefaultReplayTimeout,
+		ReconnectDelay: DefaultReconnectInterval,
+	}
+}
+
+// ValidateConfig validates the ZMQ client configuration
+func ValidateConfig(config *ZMQClientConfig) error {
+	if config.PodIP == "" {
+		return fmt.Errorf("pod IP is required")
+	}
+
+	// Validate IP address format
+	if ip := net.ParseIP(config.PodIP); ip == nil {
+		return fmt.Errorf("invalid IP address: %s", config.PodIP)
+	}
+
+	// Validate port ranges
+	if config.PubPort <= 0 || config.PubPort > 65535 {
+		return fmt.Errorf("invalid publisher port: %d", config.PubPort)
+	}
+
+	if config.RouterPort <= 0 || config.RouterPort > 65535 {
+		return fmt.Errorf("invalid router port: %d", config.RouterPort)
+	}
+
+	return nil
+}
+
+```
+
+zc.go
 ```
 //go:build zmq
 
-package kvevent
+package zmq
 
 import (
 	"context"
-	"fmt"
-	"sync"
-	"time"
-	"log/slog"
-	"net/http"
-	"encoding/json"
-
-	"conductor/common"
-	"conductor/zmq"
-	"conductor/prefixindex"
-)
-
-
-type StaticManager struct {
-	// Dependencies
-	indexer *prefixindex.PrefixCacheTable
-
-	// Configuration
-	services []common.ServiceConfig
-
-	// Subscriber management
-	// Using utils.SyncMap for type safety with Generics
-	subscribers common.SyncMap[string, *zmq.StaticZMQClient]
-
-	// Lifecycle management
-	ctx     context.Context
-	cancel  context.CancelFunc
-	mu      sync.RWMutex
-	stopped bool
-}
-
-func NewStaticManager(
-	services []common.ServiceConfig,
-	indexer  *prefixindex.PrefixCacheTable,
-) *StaticManager {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &StaticManager{
-		services:     services,
-		indexer:      indexer,
-		ctx:          ctx,
-		cancel:       cancel,
-	}
-}
-
-// Start initializes the manager and establishes subscriptions for all configured services.
-func (m *StaticManager) Start() error {
-	slog.Info("Starting Static KV Event Manager...")
-
-	// 2. Subscribe to all services concurrently
-	var wg sync.WaitGroup
-	errChan := make(chan error, len(m.services))
-
-	for _, svc := range m.services {
-		wg.Add(1)
-		go func(service common.ServiceConfig) {
-			defer wg.Done()
-			if err := m.subscribeToService(service); err != nil {
-				slog.Error("Failed to initiate subscription",
-					"service_type", service.Type,
-					"service_name", service.Name,
-					"service_ip", service.IP,
-					"error", err,
-				)
-				errChan <- fmt.Errorf("failed to subscribe to %s: %w", service.Name, err)
-			}
-		}(svc)
-	}
-
-	wg.Wait()
-	close(errChan)
-
-
-	failureCount := len(errChan)
-	successCount := len(m.services) - failureCount
-	slog.Info("Static KV Event Manager started. Subscriptions",
-		"success", successCount,
-		"failed", failureCount,
-	)
-	// TODO 
-
-	return nil
-}
-
-// Stop gracefully shuts down the manager and all subscriptions.
-func (m *StaticManager) Stop() {
-	m.mu.Lock()
-	if m.stopped {
-		m.mu.Unlock()
-		return
-	}
-	m.stopped = true
-	m.mu.Unlock()
-
-	slog.Info("Stopping Static KV Event Manager")
-
-	// 1. Cancel context
-	m.cancel()
-
-	// 2. Stop all ZMQ clients
-	m.subscribers.Range(func(key string, client *zmq.StaticZMQClient) bool {
-		client.Stop()
-		slog.Info("Stopped subscription",
-			"service_key", key,
-		)
-		return true
-	})
-}
-
-// subscribeToService establishes a ZMQ subscription for a single service.
-func (m *StaticManager) subscribeToService(svc common.ServiceConfig) error {
-	if _, exists := m.subscribers.Load(svc.Name); exists {
-		return nil
-	}
-
-	// Create handler instance directly.
-	// The implementation of staticEventHandler is in static_handler.go
-	handler := &staticEventHandler{
-		manager:   m,
-		svcName:   svc.Name,
-		modelName: svc.ModelName,
-		loraID:    svc.LoraID,
-	}
-
-	// Configure ZMQ Client
-	zmqConfig := &zmq.ZMQClientConfig{
-		PodKey:         svc.Name,
-		PodIP:          svc.IP,
-		PubPort:        svc.Port,
-		ModelName:      svc.ModelName,
-		PollTimeout:    100 * time.Millisecond,
-		ReplayTimeout:  5 * time.Second,
-		ReconnectDelay: 1 * time.Second,
-		RouterPort:     svc.Port + 1,
-	}
-
-	// Create and start client
-	client := zmq.NewStaticZMQClient(zmqConfig, handler)
-	if err := client.Start(); err != nil {
-		return fmt.Errorf("failed to start ZMQ client: %w", err)
-	}
-
-	m.subscribers.Store(svc.Name, client)
-	slog.Info("Successfully subscribed to service",
-		"service_type", svc.Type,
-		"service_name", svc.Name,
-		"service_ip", svc.IP,
-		"service_port", svc.Port,
-	)
-
-	return nil
-}
-
-func (m *StaticManager) getIndexer() *prefixindex.PrefixCacheTable {
-	return m.indexer
-}
-
-// TODO 初始化一个http server bind一个端口  endpoint 可以使用/cache
-func (m *StaticManager) StartHTTPServer(port string) {
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// 构造要返回的字典
-		response := map[string]interface{}{
-			"message": "Hello from Go HTTP server",
-			"status":  "ok",
-		}
-
-		// 设置 Content-Type 为 application/json
-		w.Header().Set("Content-Type", "application/json")
-
-		// 序列化并写回响应
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-			return
-		}
-	})
-
-	slog.Info("Server listening on port", "port", port)
-	if err := http.ListenAndServe(":"+port, nil); err != nil {
-		slog.Error("Failed to start server:", "err", err)
-	}
-}
-
-```
-
-indexer.go
-```
-package prefixindex
-
-import (
 	"encoding/binary"
 	"fmt"
 	"log/slog"
-	"math/rand"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
-	"conductor/common"
+	zmq "github.com/pebbe/zmq4"
 )
 
-var (
-	gatewayType        = common.LoadEnv("GATEWAY_TYPE", "None")
-	conductorBlockSize = common.LoadIntEnv("CONDUCTOR_BLOCK_SIZE", 128)
-	noneHash           = common.LoadIntEnv("NONE_HASH", 1234)
-)
+// StaticZMQClient is a simplified ZMQ client optimized for static service deployments.
+type StaticZMQClient struct {
+	config *ZMQClientConfig
 
-type ModelContext struct {
-	ModelName string
-	LoraID    int64 // -1 represents no LoRA adapter
+	// ZMQ sockets
+	subSocket    *zmq.Socket
+	replaySocket *zmq.Socket
+
+	// Event handler
+	eventHandler EventHandler
+
+	// State management
+	mu             sync.RWMutex
+	connected      bool
+	lastSeq        int64
+	reconnectDelay time.Duration
+
+	// Lifecycle
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 }
 
-type EngineInfo struct {
-	LastAccessTime atomic.Int64
-	EngineIp       string
+// NewStaticZMQClient creates a new client instance.
+func NewStaticZMQClient(config *ZMQClientConfig, handler EventHandler) *StaticZMQClient {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &StaticZMQClient{
+		config:         config,
+		eventHandler:   handler,
+		lastSeq:        -1,
+		reconnectDelay: config.ReconnectDelay,
+		ctx:            ctx,
+		cancel:         cancel,
+	}
 }
 
-type HashMapStore struct {
-	// conductor prefixHash -> engine ip -> engineInfo list
-	// TODO 这里需要进行简化，将 map[string]EngineInfo标记为一个单独的Type类型
-	prefixMap map[uint64]map[string]*EngineInfo
-
-	createTime    time.Time
-	lastAccess    atomic.Int64
-	totalPrefixes int64
-}
-
-type ContextData struct {
-	prefixMu  sync.RWMutex
-	hashmapMu sync.RWMutex
-
-	// Data structures
-	prefixStore      *HashMapStore
-	proxyHashMapping map[int64]uint64 // engine block hash → proxy prefix hash
-}
-
-type PrefixCacheTable struct {
-	contextMap sync.Map // ModelContext → *ContextData
-
-	// Global configuration
-	seed      uint64
-	blockSize int
-
-	// Global state
-	contextCount atomic.Int32
-}
-
-func NewPrefixCacheTable() *PrefixCacheTable {
-	// 初始化seed用于conductor first blockhash
-	r := rand.New(rand.NewSource(time.Now().Unix()))
-	seed := r.Uint64()
-
-	slog.Info("mooncake-conductor prefix_hash_table_configurations",
-		"block_size", conductorBlockSize,
-		"seed", seed)
-
-	p := &PrefixCacheTable{
-		seed:      seed,
-		blockSize: conductorBlockSize,
+// Start initiates the connection and background event consumption loop.
+func (c *StaticZMQClient) Start() error {
+	// Attempt initial connection
+	if err := c.Connect(); err != nil {
+		return fmt.Errorf("initial connection failed: %w", err)
 	}
 
-	return p
+	c.wg.Add(1)
+	go c.loop()
+
+	slog.Info("Static ZMQ client started", "service", c.config.PodKey)
+	return nil
 }
 
-func (p *PrefixCacheTable) getContextData(modelName string, loraID int64) *ContextData {
-	ctx := ModelContext{
-		ModelName: modelName,
-		LoraID:    loraID,
-	}
-	value, exists := p.contextMap.Load(ctx)
-	if exists {
-		return value.(*ContextData)
-	}
-	newContextData := &ContextData{
-		prefixStore: &HashMapStore{
-			prefixMap:     make(map[uint64]map[string]*EngineInfo),
-			createTime:    time.Now(),
-			totalPrefixes: 0,
-		},
-		proxyHashMapping: make(map[int64]uint64),
-	}
-	newContextData.prefixStore.lastAccess.Store(time.Now().Unix())
-	p.contextMap.Store(ctx, newContextData)
-	slog.Info("", "newContextData", newContextData)
-	p.contextCount.Add(1)
-	return newContextData
+// Stop gracefully shuts down the client.
+func (c *StaticZMQClient) Stop() {
+	c.cancel()
+	c.wg.Wait()
+
+	c.mu.Lock()
+	c.cleanupSockets()
+	c.mu.Unlock()
+
+	slog.Info("Static ZMQ client stopped", "service", c.config.PodKey)
 }
 
-// TODO 封装restful api 给gateway/example-proxy调用，返回prefixMatchEngines
-// remote tokenizer交给gateway/proxy 处理，这里只负责prefix match
-func (p *PrefixCacheTable) ComputePrefixHash(tokenIds []int32) []uint64 {
-	numBlocks := len(tokenIds) / p.blockSize
-	prefixHashes := make([]uint64, 0, numBlocks)
-	var parentHash uint64 = p.seed
-	// 链式计算每个block的hash
-	for i := 0; i < numBlocks; i++ {
-		start := i * p.blockSize
-		end := start + p.blockSize
-		if end > len(tokenIds) {
-			break
-		}
-		hashValue := p.computeHash(parentHash, tokenIds[start:end])
-		prefixHashes = append(prefixHashes, hashValue)
-		parentHash = hashValue
-	}
-	return prefixHashes
-}
+// loop is the main background loop handling events and reconnections.
+// Simplified: Fixed reconnect interval, single loop structure.
+func (c *StaticZMQClient) loop() {
+	defer c.wg.Done()
 
-func (p *PrefixCacheTable) CacheHitCompute(modelName string, loraID int64, tokenIds []int32, candidateEngine map[string]struct{}) map[string]int {
-	ctx := ModelContext{
-		ModelName: modelName,
-		LoraID:    loraID,
-	}
-
-	value, exists := p.contextMap.Load(ctx)
-	if !exists {
-		return map[string]int{}
-	}
-
-	prefixHashes := p.ComputePrefixHash(tokenIds)
-
-	contextData := value.(*ContextData)
-	contextData.prefixMu.RLock()
-	defer contextData.prefixMu.RUnlock()
-	prefixStore := contextData.prefixStore
-	prefixMatchEngines := map[string]int{}
-
-	for i, prefixHash := range prefixHashes {
-		engineInfos, exists := prefixStore.prefixMap[prefixHash]
-		if !exists || len(engineInfos) == 0 {
-			break
+	for {
+		// Check if we should stop
+		select {
+		case <-c.ctx.Done():
+			return
+		default:
 		}
 
-		prefixMatchPercent := (i + 1) * 100 / len(prefixHashes)
-
-		hasOneEngineMatch := false
-		for engineIp := range engineInfos {
-			if _, inCandidate := candidateEngine[engineIp]; inCandidate {
-				prefixMatchEngines[engineIp] = prefixMatchPercent
-				hasOneEngineMatch = true
-			}
-		}
-		if !hasOneEngineMatch {
-			break
-		}
-	}
-
-	prefixStore.lastAccess.Store(time.Now().Unix())
-
-	return prefixMatchEngines
-}
-
-func (p *PrefixCacheTable) ProcessStoreEvent(event common.StoredEvent) error {
-	if len(event.BlockHashes) == 0 {
-		return nil
-	}
-	if len(event.BlockHashes)*p.blockSize != len(event.TokenIds) {
-		return fmt.Errorf("block hashes and tokens length mismatch")
-	}
-	slog.Info("-------yjj-------:  in process store event")
-
-	contextData := p.getContextData(event.ModelName, event.LoraID)
-
-	contextData.hashmapMu.Lock()
-	defer contextData.hashmapMu.Unlock()
-	proxyHashMap := contextData.proxyHashMapping
-	newPrefixStore := make([]struct {
-		hashValue uint64
-		engineIp  string
-	}, 0)
-
-	// 参考aibrix和dynamo 使用xxhash  64bit计算更快
-	var parentHash uint64 = p.seed
-	if event.ParentBlockHash != nil {
-		if pbh, exists := proxyHashMap[*event.ParentBlockHash]; exists {
-			parentHash = pbh
-		}
-	}
-
-	for i, blockHash := range event.BlockHashes {
-		// cache已存在，增加持有该cache engine信息
-		// engine blockhash 使用int64
-		if existingHash, exists := proxyHashMap[blockHash]; exists {
-			newPrefixStore = append(newPrefixStore, struct {
-				hashValue uint64
-				engineIp  string
-			}{existingHash, event.EngineIp})
+		// 1. If disconnected, wait for ticker then try to reconnect
+		if !c.isConnected() {
+			c.handleReconnect()
 			continue
 		}
-		hashValue := p.computeHash(parentHash, event.TokenIds[i:i+p.blockSize])
-		// TODO aibrix中每个block都是直接连接的seed控制的parent
-		// 当前使用了传统的链式hash实现，后续可以优化cachehit计算耗时
-		parentHash = hashValue
 
-		proxyHashMap[blockHash] = hashValue
-
-		newPrefixStore = append(newPrefixStore, struct {
-			hashValue uint64
-			engineIp  string
-		}{
-			hashValue: hashValue,
-			engineIp:  event.EngineIp,
-		})
-
-	}
-	if len(newPrefixStore) > 0 {
-		contextData.prefixMu.Lock()
-		defer contextData.prefixMu.Unlock()
-
-		prefixStore := contextData.prefixStore
-		for _, newPrefix := range newPrefixStore {
-			p.addNewPrefixStore(prefixStore, newPrefix.hashValue, newPrefix.engineIp)
+		// 2. If connected, consume events
+		if err := c.consume(); err != nil {
+			slog.Error("Consumption error", "service", c.config.PodKey, "error", err)
+			c.markDisconnected()
 		}
 	}
-	p.debugPrefixCacheTable()
+}
+
+func (c *StaticZMQClient) handleReconnect() {
+	slog.Info("Attempting to reconnect to %s after %v", c.config.PodKey, c.reconnectDelay)
+
+	ticker := time.NewTicker(c.config.ReconnectDelay)
+	defer ticker.Stop()
+
+	select {
+	case <-c.ctx.Done():
+		return
+	case <-ticker.C:
+	}
+
+	if err := c.Connect(); err != nil {
+		slog.Error("Reconnect failed", "service", c.config.PodKey, "error", err)
+	}
+
+	// Reconnected! Request replay from last known sequence
+	lastSeq := c.getLastSequence()
+	if lastSeq >= 0 {
+		slog.Info("Reconnected", "service", c.config.PodKey, "resuming_from", lastSeq+1)
+		if err := c.requestReplay(lastSeq + 1); err != nil {
+			slog.Warn("Failed to request replay after reconnect for %s: %v", c.config.PodKey, err)
+		}
+	}
+
+}
+
+// Connect establishes the ZMQ SUB and DEALER sockets.
+func (c *StaticZMQClient) Connect() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.connected {
+		return nil
+	}
+
+	// Ensure clean state
+	c.cleanupSockets()
+
+	// Create Sockets
+	sock, err := zmq.NewSocket(zmq.SUB)
+	if err != nil {
+		return fmt.Errorf("create socket failed: %w", err)
+	}
+
+	if err := sock.SetIpv6(true); err != nil {
+		_ = sock.Close()
+		return fmt.Errorf("failed to enable IPv6 on socket: %w", err)
+	}
+
+	endpoint := formatZMQTCPEndpoint(c.config.PodIP, c.config.PubPort)
+	if err := sock.Connect(endpoint); err != nil {
+		_ = sock.Close()
+		return fmt.Errorf("failed to connect to %s: %w", endpoint, err)
+	}
+
+	// Important: Subscribe to all topics
+	if err := sock.SetSubscribe(""); err != nil {
+		_ = sock.Close()
+		return fmt.Errorf("failed to subscribe: %w", err)
+	}
+
+	replaySocket, err := zmq.NewSocket(zmq.DEALER)
+	if err != nil {
+		sock.Close()
+		return fmt.Errorf("failed to create DEALER socket: %w", err)
+	}
+
+	c.subSocket = sock
+	c.replaySocket = replaySocket
+	c.connected = true
+
+	slog.Info("Successfully connected to vLLM pod %s at %s", c.config.PodKey, c.config.PodIP)
+
 	return nil
 }
 
-func (p *PrefixCacheTable) ProcessRemoveEvent(event common.RemovedEvent) error {
-	// TODO 处理remove event
+// consume reads and processes messages from the SUB socket.
+func (c *StaticZMQClient) consume() error {
+	c.mu.RLock()
+	socket := c.subSocket
+	c.mu.RUnlock()
+
+	if socket == nil {
+		return fmt.Errorf("socket is nil")
+	}
+
+	poller := zmq.NewPoller()
+	poller.Add(socket, zmq.POLLIN)
+
+	// Poll for data
+	polled, err := poller.Poll(c.config.PollTimeout)
+	if err != nil {
+		return fmt.Errorf("poll error: %w", err)
+	}
+	if len(polled) == 0 {
+		return nil // No data, continue loop
+	}
+
+	// Process message
+	if err := c.processMessage(socket); err != nil {
+		return fmt.Errorf("failed to process message: %w", err)
+	}
+
+	return nil
+
+}
+
+func (c *StaticZMQClient) processMessage(socket *zmq.Socket) error {
+
+	if socket == nil {
+		return fmt.Errorf("socket is nil")
+	}
+
+	// Read Frames: [Topic, Seq, Payload]
+	topic, err := socket.RecvBytes(0)
+	if err != nil {
+		return err
+	}
+	seqBytes, err := socket.RecvBytes(0)
+	if err != nil {
+		return err
+	}
+	payload, err := socket.RecvBytes(0)
+	if err != nil {
+		return err
+	}
+
+	if len(seqBytes) != 8 {
+		return fmt.Errorf("invalid sequence length")
+	}
+	seq := int64(binary.BigEndian.Uint64(seqBytes))
+
+	c.mu.RLock()
+	lastSeq := c.lastSeq
+	c.mu.RUnlock()
+
+	if lastSeq != -1 && seq > lastSeq+1 {
+		slog.Warn("Event gap detected",
+			"service", c.config.PodKey,
+			"missed", seq-lastSeq-1,
+			"last", lastSeq,
+			"current", seq,
+		)
+		// Trigger replay for missed events?
+		// Usually we just log warning here, or could auto-trigger requestReplay
+	}
+
+	// Update Sequence immediately to keep state fresh
+	c.mu.Lock()
+	c.lastSeq = seq
+	c.mu.Unlock()
+
+	// Decode & Handle
+	batch, err := DecodeEventBatch(payload)
+	if err != nil {
+		return fmt.Errorf("decode failed: %w", err)
+	}
+
+	slog.Info("Get batch!!!!!!!!")
+
+	for _, event := range batch.Events {
+		// Inject Source Name
+		switch e := event.(type) {
+		case *BlockStoredEvent:
+			e.PodName = c.config.PodKey
+		case *BlockRemovedEvent:
+			e.PodName = c.config.PodKey
+		}
+
+		if err := c.eventHandler.HandleEvent(event); err != nil {
+			slog.Error("Handler error", "service", c.config.PodKey, "error", err)
+		}
+	}
+
+	slog.Debug("Processed batch", "service", c.config.PodKey, "seq", seq, "topic", string(topic))
+	return nil
+
+}
+
+func (c *StaticZMQClient) requestReplay(fromSeq int64) error {
+	c.mu.RLock()
+	socket := c.replaySocket
+	c.mu.RUnlock()
+
+	if socket == nil {
+		return fmt.Errorf("replay socket is nil")
+	}
+
+	req := make([]byte, 8)
+	binary.BigEndian.PutUint64(req, uint64(fromSeq))
+
+	if _, err := socket.SendBytes(req, 0); err != nil {
+		return fmt.Errorf("failed to send replay request: %w", err)
+	}
+
+	// Ideally, we should wait for an ACK here if the protocol supports it
+	// For simplicity in static client, we fire and forget the request,
+	// assuming the server will send the replayed events via the SUB channel (or DEALER response)
+	// Original code read response from DEALER, let's keep that.
+
+	_ = socket.SetRcvtimeo(c.config.ReplayTimeout)
+
+	resp, err := socket.RecvBytes(0)
+	if err != nil {
+		return fmt.Errorf("failed to receive replay response: %w", err)
+	}
+
+	slog.Info("Replay requested", "service", c.config.PodKey, "from", fromSeq, "resp_len", len(resp))
 	return nil
 }
 
-func (p *PrefixCacheTable) computeHash(parentHash uint64, blockTokenIDs []int32) uint64 {
-	digest := xxhash.NewWithSeed(p.seed)
-	var parentHashBytes [8]byte
-	binary.LittleEndian.PutUint64(parentHashBytes[:], parentHash)
-	_, _ = digest.Write(parentHashBytes[:])
-
-	var tokenIDsBytes [8]byte
-	for _, tokenID := range blockTokenIDs {
-		binary.LittleEndian.PutUint32(tokenIDsBytes[:], uint32(tokenID))
-		_, _ = digest.Write(tokenIDsBytes[:])
+func (c *StaticZMQClient) cleanupSockets() {
+	if c.subSocket != nil {
+		c.subSocket.Close()
+		c.subSocket = nil
 	}
-	return digest.Sum64()
+	if c.replaySocket != nil {
+		c.replaySocket.Close()
+		c.replaySocket = nil
+	}
+	c.connected = false
 }
 
-// aibrix在每次调度成功后，会将未命中的blockhash直接通过AddPrefix
-// 添加到prefixMap中  当前我们的设计中，只有kv event才可以刷新prefixMap
-func (p *PrefixCacheTable) addNewPrefixStore(prefixStore *HashMapStore, hashValue uint64, engineIp string) {
-	now := time.Now().Unix()
-	slog.Info( "", "hashValue", hashValue,
-	         "engineIp", engineIp)
-	if prefixStore.prefixMap[hashValue] == nil {
-        prefixStore.prefixMap[hashValue] = make(map[string]*EngineInfo)
-        prefixStore.totalPrefixes++
-	}
-	engines := prefixStore.prefixMap[hashValue]
-	slog.Info( "", "prefixMap", prefixStore.prefixMap)
-
-	slog.Info("", "engines", engines)
-
-	if engineInfo, exists := engines[engineIp]; exists {
-		engineInfo.LastAccessTime.Store(now)
-	} else {
-		engines[engineIp] = &EngineInfo{
-			EngineIp: engineIp,
-		}
-		engines[engineIp].LastAccessTime.Store(now)
-	}
+func (c *StaticZMQClient) markDisconnected() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.connected = false
 }
 
-
-func (p *PrefixCacheTable) debugPrefixCacheTable() {
-	slog.Info("---------------------show PrefixCacheTable--------------------")
-	slog.Info("", "seed: ", p.seed, "blockSize:", p.blockSize)
-	slog.Info("", "contextCount: ", p.contextCount)
-	p.contextMap.Range(func(key, value interface{}) bool {
-		ctx := key.(ModelContext)
-		ctxdata := p.getContextData(ctx.ModelName, ctx.LoraID)
-		slog.Info("-----modelcontext-----", "ModelName: ", ctx.ModelName, "LoraID:", ctx.LoraID)
-		slog.Info("", "proxyHashMapping: ", ctxdata.proxyHashMapping)
-		prefixstore := ctxdata.prefixStore
-		slog.Info("-----prfixstore-----", "totalPrefixes: ", prefixstore.totalPrefixes, "lastAccess:", prefixstore.lastAccess)
-		for engip := range prefixstore.prefixMap {
-			slog.Info("----prefixMap----", "EngineIp", engip)
-		}
-		return true
-	})
-	slog.Info("---------------------end show PrefixCacheTable--------------------")
+func (c *StaticZMQClient) isConnected() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.connected
 }
+
+func (c *StaticZMQClient) getLastSequence() int64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.lastSeq
+}
+
 ```
