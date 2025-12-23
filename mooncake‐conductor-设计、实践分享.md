@@ -1,37 +1,46 @@
 # 背景
 * mooncake-master管理L3的kv-cache，庞大的池化空间如果在router调度时做好cache aware感知，可以有效提升prefix-cache 命中率，提升推理速度
 * vllm提供了一套基于zmq的kv event发布方案，可以用于接入conductor实现L1/L2的cache管理
+* mooncake 论文中最早提出了已kv-cache为中心的调度思想，并命名为conductor，@Asher-XunZhang 提了相关的RFC https://github.com/kvcache-ai/Mooncake/issues/977
 
 # 概览
 <img width="1748" height="950" alt="image" src="https://github.com/user-attachments/assets/71fd2177-c46b-49cd-ad37-7823a187d1da" />
 
+一句话总结： 
+conductor = kv-cache indexer + zmq subscriber
+
+AIGW/其他router、gateway 可以选择集成conductor完成kv-cache感知的请求调度。
+
 # 组件介绍
 ## mooncake-conductor
 https://github.com/kvcache-ai/Mooncake/pull/1248
-### event manager
 
-### event handler
+conductor使用golang实现，专注于收集和消费kv-event + 全局cache感知，管理mooncake L3+引擎侧的L1/L2 cache信息, 支持kv cache的全生命周期管理（create、delete、move、copy etc..）,并对外提供token序列的命中率查询服务。
 
 ### indexer
-
-### zmq subscriber
-
-
-conductor是一个全局kv-cache感知组件，管理mooncake池子中所有kv-cache+引擎侧的L1/L2 cache信息。
-* 使用golang实现，专注于收集kv-event + 全局cache感知，对外暴露resful-api 用于查询token_ids在每个节点的cache命中率
 * 为不同模型+LoRA适配器组合维护独立的kv cache索引
 * 记录每个前缀块缓存在哪个推理引擎上 （当前仅通过IP区分）
+* 构建publish hash<--> conductor hash映射，消费kv event时会重新计算block hash; hash算法采用xxhash 64bit版本
 * 支持缓存命中率评估（resetful api）：根据request的 token 序列，计算哪个节点具备最长前缀匹配
-* 维护
+* 
+
+### zmq subscriber
+* 序列化协议采用msgpack
 * 
 * 
 
-## zmq publiser
+## zmq publiser（vllM、mooncake）
 ### 推理引擎
 vllm提供了一套基于zmq的kv-event发布机制，可以直接使用。
 
 ### mooncake publisher
 https://github.com/kvcache-ai/Mooncake/pull/1251
-在mooncake_master上实现基于zmq的publisher, 由于mooncake上感知的信息比较少（只有string类型的mooncake key），做了额外的适配
+* 在mooncake_master上实现基于zmq的publisher, 由于mooncake上感知的信息比较少（只有string类型的mooncake key），实现上做了额外的适配。
+* mooncake已有的PUT接口众多，
+
+# 实践分享
+## proxy+conductor
+mooncake-conductor/example下提供了一个python实现PD分离的toy-proxy示例，
 
 
+## 
