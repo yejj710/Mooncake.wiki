@@ -2,6 +2,7 @@
 * mooncake-master管理L3的kv-cache，庞大的池化空间如果在router调度时做好cache aware感知，可以有效提升prefix-cache 命中率，提升推理速度
 * vllm提供了一套基于zmq的kv event发布方案，可以用于接入conductor实现L1/L2的cache管理
 * mooncake 论文中提出了已kv-cache为中心的调度思想，并命名为conductor，@Asher-XunZhang 提了相关的RFC https://github.com/kvcache-ai/Mooncake/issues/977
+* 经过多轮的社区交流，认为可以围绕mooncake做一些cache aware的调度感知工作
 
 # 概览
 <img width="1748" height="950" alt="image" src="https://github.com/user-attachments/assets/71fd2177-c46b-49cd-ad37-7823a187d1da" />
