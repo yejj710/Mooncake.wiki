@@ -43,6 +43,6 @@ https://github.com/kvcache-ai/Mooncake/pull/1251
 ## 使用示例
 mooncake-conductor/example下提供了一个vllm上实现PD分离的toy-proxy示例，做了适配conductor的修改（remote tokenizer+命中率查询+ 命中率最高调度）
 ## 配置说明
-vllm默认的zmq publisher端口为5557，reply_port为5558，mooncake 默认port 19997;
+vllm默认的zmq publisher端口为5557，replay_port为5558，mooncake 默认port 19997;
 
 拉起conductor需要提前感知所有的kv event publisher，mooncake-conductor/example/conductor_config.json是一个配置示例.
