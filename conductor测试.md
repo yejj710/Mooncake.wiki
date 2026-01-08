@@ -36,8 +36,8 @@ load_balance_proxy
 
 cache_aware proxy
 
-<img width="1208" height="290" alt="image" src="https://github.com/user-attachments/assets/3c54fb76-c868-49fb-84fd-6d0fdc96f1c2" />
-<img width="408" height="481" alt="image" src="https://github.com/user-attachments/assets/7e05cb06-851e-448a-9ef6-a9a95f5f703f" />
+<img width="1213" height="282" alt="image" src="https://github.com/user-attachments/assets/cfb7b8f7-f7bd-4875-a5b5-152a77c17a14" />
+<img width="410" height="484" alt="image" src="https://github.com/user-attachments/assets/baaa7166-479e-46ae-9deb-229afb23e8d0" />
 
 
 ## 20
