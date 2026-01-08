@@ -33,6 +33,9 @@ load_balance_proxy
 
 cache_aware proxy
 
+<img width="1208" height="290" alt="image" src="https://github.com/user-attachments/assets/3c54fb76-c868-49fb-84fd-6d0fdc96f1c2" />
+<img width="408" height="481" alt="image" src="https://github.com/user-attachments/assets/7e05cb06-851e-448a-9ef6-a9a95f5f703f" />
+
 
 ## 20
 round-robin proxy
