@@ -1,5 +1,9 @@
 数据集share_gpt 2P2D  PD分离部署
 # batch_size
+## 1
+
+## 2
+
 ## 5
 round-robin proxy
 <img width="1223" height="285" alt="image" src="https://github.com/user-attachments/assets/b6a57422-ffae-486d-925e-a6d6a4d9dbe9" />
@@ -57,3 +61,19 @@ cache_aware proxy
 
 <img width="1210" height="289" alt="image" src="https://github.com/user-attachments/assets/15ee5d53-141f-4acd-8791-4e67101754b2" />
 <img width="455" height="232" alt="image" src="https://github.com/user-attachments/assets/9f9c027f-3c9f-4d84-8dc0-4013f4379f3e" />
+
+
+## 30
+round-robin proxy
+
+<img width="1214" height="285" alt="image" src="https://github.com/user-attachments/assets/1ccc0e17-facc-472b-bca8-e697a60e71ef" />
+<img width="447" height="310" alt="image" src="https://github.com/user-attachments/assets/935b7f2a-3a34-456b-8823-14f2c535aa50" />
+
+
+load_balance_proxy
+
+<img width="1181" height="281" alt="image" src="https://github.com/user-attachments/assets/7fd82348-e066-49bc-bab0-2a442042e6f8" />
+<img width="438" height="304" alt="image" src="https://github.com/user-attachments/assets/c53f9efa-b8bc-4d8e-9dfc-8231f86ce7af" />
+
+cache_aware proxy
+
