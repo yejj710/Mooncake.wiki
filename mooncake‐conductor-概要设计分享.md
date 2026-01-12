@@ -108,4 +108,28 @@ classDiagram
 
 流程图
 ```mermaid
+flowchart TD
+    A[程序启动] --> B[解析配置文件]
+    B --> C[创建EventManager]
+    C --> D[启动HTTP服务器]
+    D --> E[为每个服务创建ZMQClient]
+    E --> F[连接ZMQ服务]
+    F --> G[订阅事件]
+    
+    G --> H{事件循环}
+    H --> I[接收ZMQ消息]
+    I --> J[解码消息为KVEvent]
+    J --> K[KVEventHandler处理事件]
+    
+    K --> L{事件类型}
+    L -->|BlockStored| M[更新前缀索引]
+    L -->|BlockRemoved| N[移除前缀索引]
+    
+    M --> O[更新PrefixCacheTable]
+    N --> O
+    O --> H
+    
+    P[HTTP请求] --> Q[查询缓存命中]
+    Q --> R[PrefixCacheTable计算命中率]
+    R --> S[返回结果]
 ```
