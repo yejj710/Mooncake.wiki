@@ -1,4 +1,6 @@
 数据集share_gpt 2P2D  PD分离部署
+
+mooncake_master -enable_kv_event_publish -kv_event_publisher_endpoint tcp://*:19997 -rpc_port 50081
 # batch_size
 ## 1
 
