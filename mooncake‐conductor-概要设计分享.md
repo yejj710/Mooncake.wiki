@@ -40,10 +40,72 @@ https://github.com/kvcache-ai/Mooncake/pull/1251
 * 在mooncake_master上实现基于zmq的publisher, 由于mooncake上当前感知信息比较少（只有string类型的mooncake key），实现上做了额外的适配
 * mooncake已有的PUT接口众多，如何进行优雅的适配较复杂
 
-# 实践分享
-## 使用示例
-mooncake-conductor/example下提供了一个vllm上实现PD分离的toy-proxy示例，做了适配conductor的修改（remote tokenizer+命中率查询+ 命中率最高调度）
-## 配置说明
-vllm默认的zmq publisher端口为5557，replay_port为5558，mooncake 默认port 19997;
+# 代码设计
+```mermaid
+classDiagram
+    class EventManager {
+        -indexer: PrefixCacheTable
+        -services: ServiceConfigArray
+        -subscribers: SyncMap
+        -ctx: Context
+        -cancel: CancelFunc
+        +Start() error
+        +Stop()
+        +StartHTTPServer() error
+        -subscribeToService(ServiceConfig) error
+    }
 
-拉起conductor需要提前感知所有的kv event publisher，mooncake-conductor/example/conductor_config.json是一个配置示例.
+    class KVEventHandler {
+        -manager: EventManager
+        -svcName: string
+        -modelName: string
+        -loraID: long
+        +HandleEvent(KVEvent) error
+        -handleBlockStored(Context, BlockStoredEvent) error
+        -handleBlockRemoved(Context, BlockRemovedEvent) error
+    }
+
+    class ZMQClient {
+        -config: ZMQClientConfig
+        -subSocket: ZMQSocket
+        -replaySocket: ZMQSocket
+        -eventHandler: EventHandler
+        -connected: boolean
+        +Start() error
+        +Stop()
+        +Connect() error
+        -loop()
+        -consume() error
+    }
+
+    class PrefixCacheTable {
+        -contextMap: SyncMap
+        -seed: ulong
+        -blockSize: int
+        +CacheHitCompute(string, long, IntArray, StringSet) StringIntMap
+        +ProcessStoreEvent(StoredEvent) error
+        +ProcessRemoveEvent(RemovedEvent) error
+        +ComputePrefixHash(IntArray) UInt64Array
+    }
+
+    class ServiceConfig {
+        +Name: string
+        +IP: string
+        +Port: int
+        +Type: string
+        +ModelName: string
+        +LoraID: long
+    }
+
+    EventManager "1" --> "1..*" ZMQClient : manages
+    EventManager "1" --> "1" PrefixCacheTable : uses
+    ZMQClient "1" --> "1" KVEventHandler : notifies
+    KVEventHandler "1" --> "1" EventManager : updates
+    KVEventHandler --> StoredEvent : processes
+    KVEventHandler --> RemovedEvent : processes
+    PrefixCacheTable --> ModelContext : indexes by
+```
+
+流程图
+```mermaid
+```
