@@ -1,10 +1,25 @@
 数据集share_gpt 2P2D  PD分离部署
 
-mooncake_master -enable_kv_event_publish -kv_event_publisher_endpoint tcp://*:19997 -rpc_port 50081
 # batch_size
 ## 1
+round-robin proxy
+
+
+load_balance_proxy
+
+
+cache_aware proxy
 
 ## 2
+
+round-robin proxy
+
+load_balance_proxy
+
+<img width="1195" height="280" alt="image" src="https://github.com/user-attachments/assets/7cb6e37c-f6a8-42c7-80d0-365618ccbdf8" />
+<img width="437" height="307" alt="image" src="https://github.com/user-attachments/assets/3656216d-c812-4c08-85a0-6c1736480963" />
+
+cache_aware proxy
 
 ## 5
 round-robin proxy
@@ -17,14 +32,12 @@ load_balance_proxy
 <img width="1208" height="282" alt="image" src="https://github.com/user-attachments/assets/082866b8-a33a-4c5f-9f88-edfb67149842" />
 <img width="421" height="485" alt="image" src="https://github.com/user-attachments/assets/1ed1e824-12c2-43e9-862c-aad9f519e395" />
 
-
 cache_aware proxy
 
 <img width="630" height="580" alt="image" src="https://github.com/user-attachments/assets/f4044d20-238a-4b0b-97fa-73e61e926cf3" />
 
 <img width="1211" height="284" alt="image" src="https://github.com/user-attachments/assets/14cca93a-6219-4b0f-b540-3f73c0aa5482" />
 <img width="425" height="490" alt="image" src="https://github.com/user-attachments/assets/004672e4-37bd-4c34-b27a-7925148c8af5" />
-
 
 
 ## 10
