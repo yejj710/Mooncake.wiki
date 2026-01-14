@@ -7,6 +7,8 @@ round-robin proxy
 
 load_balance_proxy
 
+<img width="1144" height="276" alt="image" src="https://github.com/user-attachments/assets/4fe048d3-7a9b-4d1f-af90-d7d2803b73a4" />
+<img width="402" height="290" alt="image" src="https://github.com/user-attachments/assets/0445bea2-140d-4a46-a31f-50c1bfca9a76" />
 
 cache_aware proxy
 
