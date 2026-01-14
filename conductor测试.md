@@ -4,6 +4,8 @@
 ## 1
 round-robin proxy
 
+<img width="1152" height="271" alt="image" src="https://github.com/user-attachments/assets/9b34c358-b063-4a3e-abd8-dee00c52421f" />
+<img width="414" height="304" alt="image" src="https://github.com/user-attachments/assets/aeb9bce5-24fa-4ada-aa67-1eaa900fd42d" />
 
 load_balance_proxy
 
