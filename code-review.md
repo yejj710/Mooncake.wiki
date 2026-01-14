@@ -25,9 +25,17 @@ https://github.com/vllm-project/vllm/pull/28309
 lmcache统一使用vllm的take_events api完成kv-event采集，event内的数据通过 lmcache `store` api传递。
 
 
-# mooncake 如何发布
-当前vllm和sglang均已支持发布kv-event用于外部组件实现kv-cache感知调度的能力。 mooncake作为sglang hicache的backend，并在vllm上作为官方提供的kv-connector使用，
-## take_event是否可行？
+# mooncake上如何实现KV indexer
 
+当前vllm和sglang均已支持发布kv-event用于外部组件实现kv-cache感知调度的能力。 mooncake作为sglang hicache的storage-backend，同时通过kv-connect接入了vllm。
+使用mooncake-store存储prefix-cache是业界的共识，但是有一个问题有待思考？如何让router感知到mooncake-store中存储的kv-cache用于请求调度是一个需要考虑的问题。
+（例如热点迁移、数据驱逐等）
+
+一种比较自然的想法便是在mooncake上实现kv publisher,用于发布kv的状态。
+下面讨论一下如何通过
+
+## take_event是否可行？
+如果将mooncake-store做为一个backend，可以在上层实现细致的api屏蔽掉store过程，但是例如kv 驱逐、移动等行为无法被router感知到
 ## 独立发布kv事件
+
 
