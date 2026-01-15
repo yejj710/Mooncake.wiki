@@ -19,13 +19,50 @@ https://github.com/llm-d/llm-d-kv-cache/pull/40
 https://github.com/llm-d/llm-d-kv-cache/pull/41
 https://github.com/llm-d/llm-d-kv-cache/pull/44
 
-* LMcache 支持发布 store kv event:
+* LMcache 支持了 kv event发布:
 https://github.com/LMCache/LMCache/pull/1959 ,
 https://github.com/vllm-project/vllm/pull/28309
 
-lmcache使用vllm的take_events api完成kv-event发布，event内的数据通过 lmcache `store` api传递
+lmcache使用vllm的take_events api完成kv-event发布，在put之前收集store_event信息，并利用vllm的take_events api发布
 
-# 示例
+# 整体架构
+- kv indexer: golang实现，管理global kvcache: mooncake store + VRAM/HBM cache
+- mooncake subscriber: golang实现，协议使用msgpack+zmq
+- mooncake publisher: c++实现，协议使用msgpack+zmq(兼容vllm/sglang)   发布mooncake store的kv-event
+
+# 交互示例
+以vllm上为例，假设token_ids: [1,2,3,4,5], block_size 为2，root_parent_hash(假设就是4bit hash)为0001
+## vllm block_hash计算
+两个block，[1,2], [3,4]
+
+block1_hash = H(root_parent_hash, [1,2]) = 1001
+
+block2_hash = H(block1_hash, [3,4]) = 1002
+
+## vllm store-event
+```py
+block_hashes: [1001, 1002]
+parent_block_hash: [0001]
+token_ids: [1,2,3,4]
+block_size: 2
+lora_id: -1
+```
+
+## mooncake store-event
+```py
+
+```
+
+## conductor消费event过程
+hash算法: xxhash,
+root_hash:  通过seed 初始化，假设
+
+## indexer score
+proxy通过http api 访问indexer,
+输入：{候选节点：[1.1.1.1, 1.1.1.2...], token_id, model_context}
+输出：{node_ip: score}
+
+### 计算得分
 
 
 
