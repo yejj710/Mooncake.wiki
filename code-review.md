@@ -39,7 +39,7 @@ block1_hash = H(root_parent_hash, [1,2]) = 1001
 
 block2_hash = H(block1_hash, [3,4]) = 1002
 
-## vllm store-event
+## store-event
 ```py
 block_hashes: [1001, 1002]
 parent_block_hash: [0001]
@@ -48,21 +48,18 @@ block_size: 2
 lora_id: -1
 ```
 
-## mooncake store-event
-```py
+## conductor消费store-event过程
+hash算法: xxhash, 简写XH
+root_hash: 根据seed 随机初始化（xxxx）
 
-```
-
-## conductor消费event过程
-hash算法: xxhash,
-root_hash:  通过seed 初始化，假设
 
 ## indexer score
 proxy通过http api 访问indexer,
 输入：{候选节点：[1.1.1.1, 1.1.1.2...], token_id, model_context}
 输出：{node_ip: score}
-
-### 计算得分
+计算过程：
+- 
+- 
 
 
 
