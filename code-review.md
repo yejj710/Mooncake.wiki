@@ -62,4 +62,10 @@ proxy通过http api 访问indexer,
 - 
 
 
+# roadmap
+- mooncake publisher适配推理引擎put
+- mooncake metrics 打屏
+- mooncake conductor 支持tired-storage管理
+- 高可用问题
+
 
