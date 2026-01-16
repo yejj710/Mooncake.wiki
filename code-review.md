@@ -26,9 +26,9 @@ https://github.com/vllm-project/vllm/pull/28309
 lmcache使用vllm的take_events api完成kv-event发布，在put之前收集store_event信息，并利用vllm的take_events api发布
 
 # 整体架构
-- kv indexer: golang实现，管理global kvcache: mooncake store + VRAM/HBM cache
-- mooncake subscriber: golang实现，协议使用msgpack+zmq
-- mooncake publisher: c++实现，协议使用msgpack+zmq(兼容vllm/sglang)   发布mooncake store的kv-event
+- kv indexer: golang实现，管理global kvcache: mooncake store + VRAM/HBM cache https://github.com/kvcache-ai/Mooncake/pull/1248
+- mooncake subscriber: golang实现，协议使用msgpack+zmq  https://github.com/kvcache-ai/Mooncake/pull/1248
+- mooncake publisher: c++实现，协议使用msgpack+zmq(兼容vllm/sglang)   发布mooncake store的kv-event   https://github.com/kvcache-ai/Mooncake/pull/1251 
 
 # 交互示例
 以vllm上为例，假设token_ids: [1,2,3,4,5], block_size 为2，root_parent_hash(假设就是4bit hash)为0001
