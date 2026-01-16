@@ -33,9 +33,11 @@ lmcache使用vllm的take_events api完成kv-event发布，在put之前收集stor
 - mooncake publisher: c++实现，协议使用msgpack+zmq(兼容vllm/sglang)   发布mooncake store的kv-event   https://github.com/kvcache-ai/Mooncake/pull/1251 
 
 # 为啥要重新计算indexer hash
-1、vllm的block hash算法选择多样，用户可能在不同场景下选择不同的hash算法，因此需要在conductor上适配大量的hash算法，维护成本高
-2、首个root_parent hash会影响全局hash值计算，需要保证引擎和conductor使用相同的root初始化实现
-3、多实例vllm 起始root_parent可能是随机生成的（未设置PYTHONHASHSEED），无法区分相同kv cache对应不同block hash场景
+* vllm的block hash算法选择多样，用户可能在不同场景下选择不同的hash算法，因此需要在conductor上适配大量的hash算法，维护成本高
+
+* 首个root_parent hash会影响全局hash值计算，需要保证引擎和conductor使用相同的root初始化实现
+
+* 多实例vllm 起始root_parent可能是随机生成的（未设置PYTHONHASHSEED），无法区分相同kv cache对应不同block hash场景
 
 # 交互示例
 以vllm上为例，假设token_ids: [1,2,3,4,5], block_size 为2，root_parent_hash(假设就是4bit hash)为0001
