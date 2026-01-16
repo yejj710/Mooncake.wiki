@@ -32,6 +32,11 @@ lmcache使用vllm的take_events api完成kv-event发布，在put之前收集stor
 - mooncake subscriber: golang实现，协议使用msgpack+zmq  https://github.com/kvcache-ai/Mooncake/pull/1248
 - mooncake publisher: c++实现，协议使用msgpack+zmq(兼容vllm/sglang)   发布mooncake store的kv-event   https://github.com/kvcache-ai/Mooncake/pull/1251 
 
+# 为啥要重新计算indexer hash
+1、vllm的block hash算法选择多样，用户可能在不同场景下选择不同的hash算法，因此需要在conductor上适配大量的hash算法，维护成本高
+2、首个root_parent hash会影响全局hash值计算，需要保证引擎和conductor使用相同的root初始化实现
+3、多实例vllm 起始root_parent可能是随机生成的（未设置PYTHONHASHSEED），无法区分相同kv cache对应不同block hash场景
+
 # 交互示例
 以vllm上为例，假设token_ids: [1,2,3,4,5], block_size 为2，root_parent_hash(假设就是4bit hash)为0001
 ## vllm block_hash计算
@@ -54,7 +59,6 @@ lora_id: -1
 hash算法: xxhash, 简写XH
 root_hash: 根据seed 随机初始化（xxxx）
 
-
 ## indexer score
 proxy通过http api 访问indexer,
 输入：{候选节点：[1.1.1.1, 1.1.1.2...], token_id, model_context}
@@ -63,7 +67,6 @@ proxy通过http api 访问indexer,
 - 
 - 
 
-
 # roadmap
 - mooncake publisher适配推理引擎put
 - mooncake metrics
@@ -71,3 +74,20 @@ proxy通过http api 访问indexer,
 - 高可用问题
 
 
+
+
+conductor-ctrl/
+├── main.go                    
+├── kvevent/                   # KV事件处理核心模块
+│   ├── event_manager.go      # 管理多个服务订阅
+│   └── event_handler.go     
+├── zmq/                       # ZMQ通信模块
+│   ├── zmq_client.go         # ZMQ客户端，连接服务
+│   ├── msg_decoder.go        # 消息解码器
+│   └── event_type.go         # 事件类型定义
+├── prefixindex/               # 前缀索引模块
+│   └── prefix_indexer.go     # 前缀缓存表实现
+└── common/                    # 公共模块
+    ├── types.go              # 类型定义
+    ├── sync_map.go           # 同步Map工具
+    └── utils.go              # 工具函数
