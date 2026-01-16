@@ -1,11 +1,11 @@
 # 背景
 * vllm官方适配的kv-event发布:
 https://github.com/vllm-project/vllm/pull/16750
+
 社区内也讨论了关于kv event api标准
 https://github.com/vllm-project/vllm/issues/20492
 
 * sglang社区紧随其后:
-
 https://github.com/sgl-project/sglang/pull/6098
 
 * dynamo中使用zmq订阅引擎发布的kv event，并发布到NATS中用于实现cache aware的请求调度:
