@@ -109,27 +109,55 @@ classDiagram
 流程图
 ```mermaid
 flowchart TD
-    A[程序启动] --> B[解析配置文件]
-    B --> C[创建EventManager]
-    C --> D[启动HTTP服务器]
-    D --> E[为每个服务创建ZMQClient]
-    E --> F[连接ZMQ服务]
-    F --> G[订阅事件]
+    subgraph "External"
+        AI_Service["AI Inference Service"]
+        HTTP_Client["HTTP Client"]
+    end
+
+    subgraph "Core Components"
+        EventManager["EventManager"]
+        ZMQClient["ZMQClient"]
+        KVEventHandler["KVEventHandler"]
+        PrefixCacheTable["PrefixCacheTable"]
+    end
+
+    %% Startup Flow
+    EventManager -->|Creates & Manages| ZMQClient
+    ZMQClient -->|Registers Handler| KVEventHandler
     
-    G --> H{事件循环}
-    H --> I[接收ZMQ消息]
-    I --> J[解码消息为KVEvent]
-    J --> K[KVEventHandler处理事件]
+    %% Data Flow: Event Reception
+    AI_Service -->|ZMQ SUB Socket| ZMQClient
+    ZMQClient -->|Receives| KVEvent["KV Event"]
+    ZMQClient -->|Forwards Event| KVEventHandler
     
-    K --> L{事件类型}
-    L -->|BlockStored| M[更新前缀索引]
-    L -->|BlockRemoved| N[移除前缀索引]
+    %% Data Flow: Event Processing
+    KVEventHandler -->|Processes| BlockStored["BlockStoredEvent"]
+    KVEventHandler -->|Processes| BlockRemoved["BlockRemovedEvent"]
     
-    M --> O[更新PrefixCacheTable]
-    N --> O
-    O --> H
+    %% Data Flow: Index Update
+    KVEventHandler -->|Updates Index| PrefixCacheTable
+    BlockStored -->|Converted to| StoredEvent["StoredEvent"]
+    BlockRemoved -->|Converted to| RemovedEvent["RemovedEvent"]
+    StoredEvent -->|Processed by| PrefixCacheTable
+    RemovedEvent -->|Processed by| PrefixCacheTable
     
-    P[HTTP请求] --> Q[查询缓存命中]
-    Q --> R[PrefixCacheTable计算命中率]
-    R --> S[返回结果]
+    %% Data Flow: Query Processing
+    HTTP_Client -->|HTTP Request| EventManager
+    EventManager -->|Query Cache| PrefixCacheTable
+    PrefixCacheTable -->|Returns Hit Ratio| EventManager
+    EventManager -->|HTTP Response| HTTP_Client
+    
+    %% ZMQ Replay Flow
+    ZMQClient -->|ZMQ DEALER Socket| AI_Service
+    ZMQClient -->|Requests Replay| ReplayRequest["Replay Request"]
+    
+    %% Styling
+    classDef component fill:#f9f,stroke:#333,stroke-width:2px;
+    classDef external fill:#bbf,stroke:#333,stroke-width:2px;
+    classDef data fill:#bfb,stroke:#333,stroke-width:2px;
+    
+    class EventManager,ZMQClient,KVEventHandler,PrefixCacheTable component;
+    class AI_Service,HTTP_Client external;
+    class KVEvent,BlockStored,BlockRemoved,StoredEvent,RemovedEvent,ReplayRequest data;
+
 ```
