@@ -1,3 +1,5 @@
+https://docs.google.com/document/d/1e-Jeasczu_W1ySEO0UVS_9f4Y_8BhrUJ1sfigakaoSA/edit?usp=sharing
+
 # 背景
 * vllm官方适配的kv-event发布:
 https://github.com/vllm-project/vllm/pull/16750
