@@ -79,7 +79,7 @@ proxy通过http api 访问indexer,
 
 
 conductor-ctrl/
-├── main.go                    
+├── main.go                   
 ├── kvevent/                   # KV事件处理核心模块
 │   ├── event_manager.go      # 管理多个服务订阅
 │   └── event_handler.go     
