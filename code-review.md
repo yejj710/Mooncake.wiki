@@ -39,38 +39,6 @@ lmcache使用vllm的take_events api完成kv-event发布，在put之前收集stor
 
 * 多实例vllm 起始root_parent可能是随机生成的（未设置PYTHONHASHSEED），无法区分相同kv cache对应不同block hash场景
 
-# 交互示例
-以vllm上为例，假设token_ids: [1,2,3,4,5], block_size 为2，root_parent_hash(假设就是4bit hash)为0001
-## vllm block_hash计算
-两个block，[1,2], [3,4]
-
-block1_hash = H(root_parent_hash, [1,2]) = 1001
-
-block2_hash = H(block1_hash, [3,4]) = 1002
-
-## store-event
-```py
-block_hashes: [1001, 1002]
-parent_block_hash: [0001]
-token_ids: [1,2,3,4]
-block_size: 2
-lora_id: -1
-```
- 
-## conductor初始化 + 消费store-event
-### 初始化
-hash算法: xxhash, 简写XH
-root_hash: 根据seed 随机初始化（xxxx）
-### 
-
-
-### indexer 查询
-proxy通过http 访问indexer,
-输入：{候选节点：[1.1.1.1, 1.1.1.2...], token_id, model_context}
-输出：{node_ip: score}
-计算过程：
-- 
-- 
 
 # roadmap
 Mooncake Conductor简称为MC
