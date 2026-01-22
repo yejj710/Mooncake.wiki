@@ -42,75 +42,8 @@ https://github.com/kvcache-ai/Mooncake/pull/1251
 
 # 代码设计
 ```mermaid
-classDiagram
-    class EventManager {
-        -indexer: PrefixCacheTable
-        -services: ServiceConfigArray
-        -subscribers: SyncMap
-        -ctx: Context
-        -cancel: CancelFunc
-        +Start() error
-        +Stop()
-        +StartHTTPServer() error
-        -subscribeToService(ServiceConfig) error
-    }
-
-    class KVEventHandler {
-        -manager: EventManager
-        -svcName: string
-        -modelName: string
-        -loraID: long
-        +HandleEvent(KVEvent) error
-        -handleBlockStored(Context, BlockStoredEvent) error
-        -handleBlockRemoved(Context, BlockRemovedEvent) error
-    }
-
-    class ZMQClient {
-        -config: ZMQClientConfig
-        -subSocket: ZMQSocket
-        -replaySocket: ZMQSocket
-        -eventHandler: EventHandler
-        -connected: boolean
-        +Start() error
-        +Stop()
-        +Connect() error
-        -loop()
-        -consume() error
-    }
-
-    class PrefixCacheTable {
-        -contextMap: SyncMap
-        -seed: ulong
-        -blockSize: int
-        +CacheHitCompute(string, long, IntArray, StringSet) StringIntMap
-        +ProcessStoreEvent(StoredEvent) error
-        +ProcessRemoveEvent(RemovedEvent) error
-        +ComputePrefixHash(IntArray) UInt64Array
-    }
-
-    class ServiceConfig {
-        +Name: string
-        +IP: string
-        +Port: int
-        +Type: string
-        +ModelName: string
-        +LoraID: long
-    }
-
-    EventManager "1" --> "1..*" ZMQClient : manages
-    EventManager "1" --> "1" PrefixCacheTable : uses
-    ZMQClient "1" --> "1" KVEventHandler : notifies
-    KVEventHandler "1" --> "1" EventManager : updates
-    KVEventHandler --> StoredEvent : processes
-    KVEventHandler --> RemovedEvent : processes
-    PrefixCacheTable --> ModelContext : indexes by
-```
-
-流程图
-```mermaid
 flowchart TD
-    subgraph "External"
-        AI_Service["AI Inference Service"]
+    subgraph "gateway"
         HTTP_Client["HTTP Client"]
     end
 
@@ -119,6 +52,9 @@ flowchart TD
         ZMQClient["ZMQClient"]
         KVEventHandler["KVEventHandler"]
         PrefixCacheTable["PrefixCacheTable"]
+    end
+    subgraph "External"
+        AI_Service["AI Inference Service"]
     end
 
     %% Startup Flow
@@ -132,14 +68,11 @@ flowchart TD
     
     %% Data Flow: Event Processing
     KVEventHandler -->|Processes| BlockStored["BlockStoredEvent"]
-    KVEventHandler -->|Processes| BlockRemoved["BlockRemovedEvent"]
     
     %% Data Flow: Index Update
-    KVEventHandler -->|Updates Index| PrefixCacheTable
-    BlockStored -->|Converted to| StoredEvent["StoredEvent"]
-    BlockRemoved -->|Converted to| RemovedEvent["RemovedEvent"]
-    StoredEvent -->|Processed by| PrefixCacheTable
-    RemovedEvent -->|Processed by| PrefixCacheTable
+ 
+  
+    BlockStored -->|Processed by| PrefixCacheTable
     
     %% Data Flow: Query Processing
     HTTP_Client -->|HTTP Request| EventManager
@@ -159,5 +92,5 @@ flowchart TD
     class EventManager,ZMQClient,KVEventHandler,PrefixCacheTable component;
     class AI_Service,HTTP_Client external;
     class KVEvent,BlockStored,BlockRemoved,StoredEvent,RemovedEvent,ReplayRequest data;
-
 ```
+流程图
