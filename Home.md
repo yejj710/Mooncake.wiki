@@ -19,5 +19,7 @@
     "type": "vLLM/Mooncake/SGLang",
     "modelname": "qwen2.5",
     "lora_name": "sql-adapter"
+    "ip": 1.1.1.1,
+    "port": 5000,
 }
 ```
