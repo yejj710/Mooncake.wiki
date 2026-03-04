@@ -1,6 +1,6 @@
 # query
 ```sh
-curl -X POST http://127.0.0.1:13333/query -H "Content-Type:application/json" -d '{"model":"qwen2.5", "block_size":128, "instance_id":"vllm-prefill-2", "token_ids":[1,2,3,4,4,5,5]}'
+curl -X POST http://127.0.0.1:13333/query -H "Content-Type:application/json" -d '{"model":"qwen2.5", "block_size":128, "token_ids":[1,2,3,4,4,5,5]}'
 ```
 
 # register
