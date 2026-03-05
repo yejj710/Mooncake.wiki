@@ -42,10 +42,10 @@ lmcache使用vllm的take_events api完成kv-event发布，在put之前收集stor
 
 # roadmap
 Mooncake Conductor简称为MC
-- mooncake publisher适配推理引擎 （下周提issue交流方案）
+- mooncake publisher适配推理引擎 
 - MC metrics 
-- MC main 集成到Mooncake master, 可通过mooncake master统一拉起 （1月底）
-- mooncake conductor 支持tired-storage manager （2月）
-- mooncake publisher RAS （）
-- indexer RAS  （）
+- MC main 集成到Mooncake master, 可通过mooncake master统一拉起
+- mooncake conductor 支持tired-storage manager 
+- mooncake publisher RAS 
+- indexer RAS 
 
