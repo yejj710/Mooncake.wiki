@@ -23,3 +23,5 @@ prefix-cache和kv-connector的数据均被mooncake_conductor所注册
 结果完全符合预期
 <img width="1434" height="101" alt="image" src="https://github.com/user-attachments/assets/ec525d9c-4b93-4ae8-890c-4fb72ef2c078" />
 
+
+https://docs.google.com/document/d/1Ab6TMW1E2CdHJJyCrpJnLhgmE2b_6leH5MVP9k72sjw/edit?tab=t.0
