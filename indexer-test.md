@@ -2,22 +2,71 @@
 <img width="1433" height="264" alt="image" src="https://github.com/user-attachments/assets/cc6a5554-8f82-41c6-9afb-80d4681ee9b8" />
 
 # 2. 拉起prefill节点，开启 kv-connector + kv-event
-<img width="1090" height="789" alt="image" src="https://github.com/user-attachments/assets/bec06b1c-d14f-4fa0-ab96-934d13e9a9b0" />
+```sh
+export ASCEND_RT_VISIBLE_DEVICES=9
+export VLLM_USE_V1=1
+export MOONCAKE_CONFIG_PATH="/home/yejiajun/project/conductor_test/mooncake_config.json"
+export ASCEND_BUFFER_POOL=4:8  # 配置中转传输Buffer
+# prefix-cache vllm
+export PYTHONHASHSEED=1234
+export VLLM_LOGGING_LEVEL="debug"
+
+
+vllm serve /home/weights/Qwen2.5-7B \
+    --enforce-eager \
+    --max-model-len 10000 \
+    --port 8100 \
+    --block-size 128 \
+    --gpu-memory-utilization 0.8 \
+    --served-model-name "qwen2.5_7B" \
+    --trust-remote-code \
+    --kv-transfer-config \
+        '{
+        "kv_connector": "AscendStoreConnector",
+        "kv_role": "kv_producer",
+        "kv_connector_extra_config":{
+            "use_layerwise": false,
+            "backend": "mooncake",
+            "lookup_rpc_port":"0"
+        }
+        }' \
+    --kv-events-config \
+    '{
+        "publisher": "zmq",
+        "enable_kv_cache_events": true,
+        "endpoint": "tcp://*:5557",
+        "topic": "kv-events",
+        "replay_endpoint": "tcp://*:5558"
+    }' > p.log
+```
+<img width="1210" height="146" alt="image" src="https://github.com/user-attachments/assets/2a7dba67-e1ef-49d7-926e-d3028cc2218b" />
+
 
 # 3. 编译并执行mooncake_conductor
-<img width="1241" height="200" alt="image" src="https://github.com/user-attachments/assets/73cef47c-982d-48b9-9583-3f1d116b5103" />
+export CONDUCTOR_LOG_LEVEL=DEBUG
+mooncake_conductor
+<img width="1223" height="193" alt="image" src="https://github.com/user-attachments/assets/a08ef2ad-e4ef-49aa-a043-f28a88013abf" />
+
 
 # 4. 注册节点
-<img width="1091" height="245" alt="image" src="https://github.com/user-attachments/assets/93bd0742-33bb-4cd7-9f6b-0d910a61dd79" />
+```sh
+curl -X POST http://localhost:13333/register \
+    -H "Content-Type: application/json" \
+    -d '{
+    "endpoint":"tcp://127.0.0.1:5557","replay_endpoint":"tcp://127.0.0.1:5558","type":"VLLM","modelname":"qwen2.5_7B","lora name":"","tenant id":"","instance id":"vllm-prefill-node1","block_size": 128,"dp rank": 0,"additionalsalt":""
+    }'
+```
 
-查看conductor，有提示Successfully subscribed to service
-<img width="1437" height="234" alt="image" src="https://github.com/user-attachments/assets/f410ec81-d076-4bec-bf72-b57508efd5ab" />
+查看conductor日志，出现提示Successfully subscribed to service 就是正常了
 
 # 5. 发送请求
-<img width="1544" height="245" alt="image" src="https://github.com/user-attachments/assets/0d7189ca-6370-4752-8714-132f1e982f6f" />
-<img width="1426" height="836" alt="image" src="https://github.com/user-attachments/assets/5213da18-7a0f-4cdf-8c41-754f18e7326f" />
-
+<img width="810" height="241" alt="image" src="https://github.com/user-attachments/assets/950b8bed-69c6-49b7-a269-2ec97a302d14" />
+查看conductor日志：
+<img width="1179" height="723" alt="image" src="https://github.com/user-attachments/assets/1c2f3e19-d133-4f1c-9b21-0ceb082e6043" />
 prefix-cache和kv-connector的数据均被mooncake_conductor所注册
+
+查看vllm日志，可以看到vllm-connector已经将kv-event正常收集
+<img width="1111" height="261" alt="image" src="https://github.com/user-attachments/assets/5cd62b03-d0eb-4451-95eb-4ff2b9f40c25" />
 
 # 6. 使用这条请求的输入tokens 去查询hit情况
 结果完全符合预期
