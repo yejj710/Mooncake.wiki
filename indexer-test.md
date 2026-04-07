@@ -11,7 +11,6 @@ export ASCEND_BUFFER_POOL=4:8  # 配置中转传输Buffer
 export PYTHONHASHSEED=1234
 export VLLM_LOGGING_LEVEL="debug"
 
-
 vllm serve /home/weights/Qwen2.5-7B \
     --enforce-eager \
     --max-model-len 10000 \
@@ -22,10 +21,28 @@ vllm serve /home/weights/Qwen2.5-7B \
     --trust-remote-code \
     --kv-transfer-config \
         '{
-        "kv_connector": "AscendStoreConnector",
+        "kv_connector": "MultiConnector",
         "kv_role": "kv_producer",
         "kv_connector_extra_config":{
             "use_layerwise": false,
+          "connectors": [
+            {
+              "kv_connector": "MooncakeLayerwiseConnector",
+              "kv_role": "kv_producer",
+              "kv_port": "20001",
+              "kv_connector_extra_config": {
+                  "send_type": "PUT"
+              }
+            },
+            {
+              "kv_connector": "AscendStoreConnector",
+              "kv_role": "kv_producer",
+              "kv_connector_extra_config": {
+                "lookup_rpc_port": "0",
+                "backend": "mooncake"
+              }
+            }
+          ],
             "backend": "mooncake",
             "lookup_rpc_port":"0"
         }
