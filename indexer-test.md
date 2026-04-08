@@ -1,13 +1,15 @@
 # 1. 启动mooncake_master
-<img width="1433" height="264" alt="image" src="https://github.com/user-attachments/assets/cc6a5554-8f82-41c6-9afb-80d4681ee9b8" />
+` mooncake_master -rpc_port 50081`
+<img width="972" height="287" alt="image" src="https://github.com/user-attachments/assets/5359a90a-2439-495a-9254-25e3d8d06fb4" />
 
-# 2. 拉起prefill节点，开启 kv-connector + kv-event
+# 2. 拉起2个prefill节点，开启 kv-connector + kv-event
+
+不同的P节点设置不同的服务化port和kv-event publisher endpoint,kv-connector的端口注意不要冲突，贴一个服务化脚本示例：
 ```sh
 export ASCEND_RT_VISIBLE_DEVICES=9
 export VLLM_USE_V1=1
 export MOONCAKE_CONFIG_PATH="/home/yejiajun/project/conductor_test/mooncake_config.json"
 export ASCEND_BUFFER_POOL=4:8  # 配置中转传输Buffer
-# prefix-cache vllm
 export PYTHONHASHSEED=1234
 export VLLM_LOGGING_LEVEL="debug"
 
@@ -23,28 +25,26 @@ vllm serve /home/weights/Qwen2.5-7B \
         '{
         "kv_connector": "MultiConnector",
         "kv_role": "kv_producer",
-        "kv_connector_extra_config":{
+        "kv_connector_extra_config": {
             "use_layerwise": false,
-          "connectors": [
-            {
-              "kv_connector": "MooncakeLayerwiseConnector",
-              "kv_role": "kv_producer",
-              "kv_port": "20001",
-              "kv_connector_extra_config": {
-                  "send_type": "PUT"
+            "connectors": [
+              {
+                "kv_connector": "MooncakeLayerwiseConnector",
+                "kv_role": "kv_producer",
+                "kv_port": "20001",
+                "kv_connector_extra_config": {
+                    "send_type": "PUT"
+                }
+              },
+              {
+                "kv_connector": "AscendStoreConnector",
+                "kv_role": "kv_producer",
+                "kv_connector_extra_config": {
+                    "lookup_rpc_port": "0",
+                    "backend": "mooncake"
+                }
               }
-            },
-            {
-              "kv_connector": "AscendStoreConnector",
-              "kv_role": "kv_producer",
-              "kv_connector_extra_config": {
-                "lookup_rpc_port": "0",
-                "backend": "mooncake"
-              }
-            }
-          ],
-            "backend": "mooncake",
-            "lookup_rpc_port":"0"
+            ]
         }
         }' \
     --kv-events-config \
@@ -67,27 +67,57 @@ mooncake_conductor
 
 # 4. 注册节点
 ```sh
+# 注册p1实例
 curl -X POST http://localhost:13333/register \
     -H "Content-Type: application/json" \
     -d '{
     "endpoint":"tcp://127.0.0.1:5557","replay_endpoint":"tcp://127.0.0.1:5558","type":"VLLM","modelname":"qwen2.5_7B","lora name":"","tenant id":"","instance id":"vllm-prefill-node1","block_size": 128,"dp rank": 0,"additionalsalt":""
     }'
-```
 
+# 注册p2实例
+curl -X POST http://localhost:13333/register \
+    -H "Content-Type: application/json" \
+    -d '{
+    "endpoint":"tcp://127.0.0.1:5547","replay_endpoint":"tcp://127.0.0.1:5548","type":"VLLM","modelname":"qwen2.5_7B","lora name":"","tenant id":"","instance id":"vllm-prefill-node2","block_size": 128,"dp rank": 0,"additionalsalt":""
+    }'
+```
 查看conductor日志，出现提示Successfully subscribed to service 就是正常了
 
-# 5. 发送请求
-<img width="810" height="241" alt="image" src="https://github.com/user-attachments/assets/950b8bed-69c6-49b7-a269-2ec97a302d14" />
+# 5. 分别向P1、P2发送不同的请求
+curl脚本示例，注意修改endpoint和prompt内容
+```sh
+curl -X POST http://localhost:8100/v1/completions \
+    -H "Content-Type: application/json" \
+    -d '{
+    "prompt": "tree 8AXZZzcK2c2sHfDMIMuzxbhTpeTpaMnZbom hello pJ2sNCuKscUAaT9M6fHJTntTGL5ezP2 4wAIcqZ1awBToir0yAmY72qeqxUB9dnP0ONceGj9lIoQTtjvm1wFTsFyDoQ8isdBA69dQbWWtNq3gOmdGoEswvfUz6jMkotPWiEWKX0rMcC31KCDQdJOX7ceyLEduFfjsl5YhWkk2hZtaHt5aFyeZr6yeozPmRAqWs1jQy1Qw1WOI3vSUkqviXUIhnqLs4loasU4N2RNeqb4jmBr1DC7zoXuDjQ2yT6X5vnZvHfHRmoAdHgPEBwJ5kexVxJDevhZopaH6YM1o2XdJmi4Es7RR0 4EH2acvWDNnvcdlfCytvBHaCw3YuJpu2Up64jdiOdenSi YGckVWy",
+    "max_tokens": 1,
+    "temperature": 0,
+    "stream": true
+    }'
+```
+
 查看conductor日志：
-<img width="1179" height="723" alt="image" src="https://github.com/user-attachments/assets/1c2f3e19-d133-4f1c-9b21-0ceb082e6043" />
-prefix-cache和kv-connector的数据均被mooncake_conductor所注册
+<img width="1091" height="366" alt="image" src="https://github.com/user-attachments/assets/07424523-d33e-4192-80b7-aecbbacba5d0" />
+已缓存的kv-cache已经被
 
-查看vllm日志，可以看到vllm-connector已经将kv-event正常收集
-<img width="1111" height="261" alt="image" src="https://github.com/user-attachments/assets/5cd62b03-d0eb-4451-95eb-4ff2b9f40c25" />
+# 6. 使用对应输入tokens 去查询hit情况
+从conductor日志中，可以获取到缓存的token id列表，将其作为query的输入进行查询，贴一个示例查询脚本：
+```sh
+curl -X POST http://localhost:13333/query \
+    -H "Content-Type: application/json" \
+    -d '{
+        "model":"qwen2.5_7B",
+        "block_size": 128,
+        "token_ids": [13, 220, 23, 2954, 33536, 34968, 42, 17, 66, 17, 82, 39, 69, 8395, 1791, 5197, 7929, 71, 51, 375, 51, 6595, 44, 77, 57, 65, 316, 23811, 281, 41, 17, 82, 9949, 84, 42, 2388, 17782, 64, 51, 24, 44, 21, 69, 39, 81181, 406, 51, 3825, 20, 10125, 47, 17, 220, 19, 86, 15469, 95418, 57, 16, 672, 33, 1249, 404, 15, 88, 6091, 56, 22, 17, 80, 11006, 87, 4493, 24, 17395, 47, 15, 711, 346, 38, 73, 24, 75, 42799, 43678, 83, 73, 7338, 16, 86, 3994, 82, 37, 88, 5404, 48, 23, 20640, 7064, 21, 24, 67, 48, 65, 18985, 83, 45, 80, 18, 70, 46, 2277, 10850, 36, 2280, 45241, 52, 89, 21, 73, 44, 74, 354, 47, 58028, 37779, 42, 55, 15, 81]
+    }'
+```
 
-# 6. 使用这条请求的输入tokens 去查询hit情况
-结果完全符合预期
-<img width="1434" height="101" alt="image" src="https://github.com/user-attachments/assets/ec525d9c-4b93-4ae8-890c-4fb72ef2c078" />
+## 使用p1的输入token查询
+<img width="957" height="64" alt="image" src="https://github.com/user-attachments/assets/854a163f-95e8-460a-94a3-4f067b7a42b7" />
+
+## 使用不相关的token查询
+
+<img width="964" height="56" alt="image" src="https://github.com/user-attachments/assets/e3ac28d7-bac7-4555-a341-4778e048922f" />
 
 
 https://docs.google.com/document/d/1Ab6TMW1E2CdHJJyCrpJnLhgmE2b_6leH5MVP9k72sjw/edit?tab=t.0
