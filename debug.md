@@ -9,7 +9,8 @@
 
 # 1、前置使用条件
 正确拉起Mooncake master，开启kv-connector的事件上报;
-vllm 服务化正常拉起
+vllm 服务化正常拉起；
+拉起mooncake dev/kv-indexer分支代码，commit id：c837624931ec1012c82b874816110eb3fb3af98a
 
 # 2、拉起conductor
 根据实际情况配置环境变量
