@@ -1,12 +1,26 @@
+问题复现：
+原因在于老版本代码并未支持remove-event的数据解析。 vllm数据发送时将所有event统一组装成batch，并序列化为二进制数据。由于当前conductor并未支持这种数据类型，导致整个batch数据被丢弃，所以新的store-event未被正常处理，后续请求的命中率都为0。
+
+1、修改vllm的block—pool大小，方便触发kv-cache删除
+<img width="893" height="505" alt="image" src="https://github.com/user-attachments/assets/677ec47f-fed2-4fc8-9e97-67862624374b" />
+
+2、拉起服务化，并发送请求，直到触发remove-event
+
+3、查看conductor日志，确认数据解包问题
+
+4、发送新请求，然后使用对应的token_id查询命中率情况
+
+
+
+
 # 1. 启动mooncake_master
 ` mooncake_master -rpc_port 50081`
 <img width="972" height="287" alt="image" src="https://github.com/user-attachments/assets/5359a90a-2439-495a-9254-25e3d8d06fb4" />
 
-# 2. 拉起2个prefill节点，开启 kv-connector + kv-event
-
-不同的P节点设置不同的服务化port和kv-event publisher endpoint,kv-connector的端口注意不要冲突，贴一个服务化脚本示例：
+# 2. 拉起1个vllm实例节点，开启 kv-connector + kv-event
+贴一个服务化脚本示例：
 ```sh
-export ASCEND_RT_VISIBLE_DEVICES=9
+export ASCEND_RT_VISIBLE_DEVICES=14
 export VLLM_USE_V1=1
 export MOONCAKE_CONFIG_PATH="/home/yejiajun/project/conductor_test/mooncake_config.json"
 export ASCEND_BUFFER_POOL=4:8  # 配置中转传输Buffer
@@ -83,7 +97,7 @@ curl -X POST http://localhost:13333/register \
 ```
 查看conductor日志，出现提示Successfully subscribed to service 就是正常了
 
-# 5. 分别向P1、P2发送不同的请求
+# 5. 持续发送前缀不同的请求，直到触发remove—event
 curl脚本示例，注意修改endpoint和prompt内容
 ```sh
 curl -X POST http://localhost:8100/v1/completions \
